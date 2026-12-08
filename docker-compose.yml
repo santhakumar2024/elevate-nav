@@ -1,0 +1,51 @@
+services:
+  db:
+    image: pgrouting/pgrouting:17-3.5-4.0
+    container_name: jaunt-elevation-db
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-jaunt_routing}
+      POSTGRES_USER: ${POSTGRES_USER:-jaunt}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-jaunt_secret}
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./db/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-jaunt} -d ${POSTGRES_DB:-jaunt_routing}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  api:
+    build: ./api
+    container_name: jaunt-elevation-api
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "4000:4000"
+    volumes:
+      - ./data:/app/data:ro
+    environment:
+      PORT: 4000
+      DATABASE_URL: postgres://${POSTGRES_USER:-jaunt}:${POSTGRES_PASSWORD:-jaunt_secret}@db:5432/${POSTGRES_DB:-jaunt_routing}
+      DATA_DIR: /app/data
+      NODE_ENV: production
+
+  web:
+    build:
+      context: ./web
+      args:
+        VITE_API_URL: http://localhost:4000
+    container_name: jaunt-elevation-web
+    depends_on:
+      - api
+    ports:
+      - "5173:5173"
+    environment:
+      VITE_API_URL: http://localhost:4000
+
+volumes:
+  pgdata: {}
