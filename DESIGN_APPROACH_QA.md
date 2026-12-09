@@ -50,7 +50,7 @@ Once `pgr_dijkstra` returns the route edges, `buildElevationProfile()` in [api/s
 6. `elevated-path` for High Line deck ways and other `layer >= 1` or `location=elevated` footways, paths, and cycleways.
 7. `street` for everything else walkable, including clamped road overpasses.
 
-After routing, `mergeSegments()` in [api/src/postprocess.js](api/src/postprocess.js) groups back-to-back edges that share the same `category`, `layer`, `name`, and `isFalse2dLink` flag so the UI shows whole street blocks and bridge spans rather than dozens of short OSM fragments.
+After routing, `mergeSegments()` in [api/src/postprocess.js](api/src/postprocess.js) groups back-to-back edges that share the same `category`, `layer`, `name`, and `isFalse2dLink` flag so the UI shows whole street blocks and bridge spans instead of dozens of short OSM fragments.
 
 ## 6. How we transform route information into audio-ready cues
 
@@ -82,4 +82,4 @@ In our Overpass snapshots, `90.7%` of ways in `data/highline.json` and `96.7%` i
 
 When coordinates miss the requested layer within `150m`, `snapPoint3d()` in [api/src/router.js](api/src/router.js) falls back across layers up to `1000m` and writes a notice to `warnings[]`, while checking up to `LIMIT 5` candidates per endpoint to route around isolated sidewalk stubs. Outside the two seeded NYC boxes, [api/src/dynamicOsm.js](api/src/dynamicOsm.js) pulls live Overpass corridors and falls back to OSRM foot routing plus Open-Meteo elevation if Overpass mirrors return `502` or leave a `> 150m` snap gap.
 
-Three limitations remain. First, our ground baseline (`4.0` to `6.0m`) and bridge equations are analytical approximations rather than survey-grade 1m LiDAR DSMs. Second, `edges_3d` assumes every elevator works and uses one pedestrian profile (`1.6x` stair cost); production use needs a `step-free` wheelchair profile (`stairs` `cost = -1`) tied to live elevator outage feeds like GTFS-RT or NYC Parks alerts. Third, loading extracts into Node.js memory works for corridor slices (`~11k` to `20k` nodes), whereas city-wide routing would need PostGIS spatial tiling and contraction hierarchies (`CH`) to stay fast.
+Three limitations remain. First, our ground baseline (`4.0` to `6.0m`) and bridge equations are analytical approximations, not survey-grade 1m LiDAR DSMs. Second, `edges_3d` assumes every elevator works and uses one pedestrian profile (`1.6x` stair cost); production use needs a `step-free` wheelchair profile (`stairs` `cost = -1`) tied to live elevator outage feeds like GTFS-RT or NYC Parks alerts. Third, loading extracts into Node.js memory works for corridor slices (`~11k` to `20k` nodes), whereas city-wide routing would need PostGIS spatial tiling and contraction hierarchies (`CH`) to stay fast.

@@ -30,9 +30,10 @@ Standard 2D routing engines flatten overpasses, viaducts, and street grids onto 
            │
            ▼
   [ Express API + Postprocessing ]  (api:4000)
-  ├── router.js       (layer-aware snapping + pgr_dijkstra over edges_3d / edges_2d)
-  ├── postprocess.js  (segment merging, elevationProfile, cues, GeoJSON FeatureCollection)
-  └── index.js        (/api/health, /api/scenarios, /api/route, /api/compare)
+  ├── router.js       (layer-aware snapping, strictLayer option & pgr_dijkstra)
+  ├── postprocess.js  (segment merging, walkingTime_s, elevationProfile, cues, GeoJSON)
+  ├── pois.js         (2D proximity vs. 3D elevation-aware POI comparison)
+  └── index.js        (/api/health, /api/scenarios, /api/pois, /api/route, /api/compare)
            │
            ▼
   [ React + Vite Cartographic Workbench ]  (web:5173)
@@ -116,12 +117,14 @@ curl -s -X POST http://localhost:4000/api/route \
 
 Response fields (`RouteResponse`):
 - `mode`: `'elevation-aware' | 'standard-2d'`
-- `summary`: `{ totalDistance_m, totalAscent_m, totalDescent_m, minElevation_m, maxElevation_m, usesElevatedStructure, false2dJumpsDetected }`
-- `geometry`: GeoJSON `FeatureCollection` of `LineString` features, each with `properties`: `{ segmentIndex, category, layer, name, distance_m, eleStart_m, eleEnd_m, isFalse2dLink }`
+- `summary`: `{ totalDistance_m, walkingTime_s, walkingTime_min, totalAscent_m, totalDescent_m, minElevation_m, maxElevation_m, usesElevatedStructure, false2dJumpsDetected }`
+- `geometry`: GeoJSON `FeatureCollection` of `LineString` features, each with `properties`: `{ segmentIndex, category, layer, name, distance_m, walkingTime_s, eleStart_m, eleEnd_m, isFalse2dLink }`
 - `elevationProfile`: array of `{ distance_m, elevation_m, layer, category }`
-- `segments`: array of merged route segments `{ index, category, layer, name, distance_m, eleStart_m, eleEnd_m, ascent_m, descent_m, isFalse2dLink, coordinates }`, where `category` is one of `'street' | 'stairs' | 'ramp' | 'elevator' | 'elevated-path' | 'bridge' | 'underpass'`
-- `cues`: array of `{ index, type, category, layer, distance_m, elevationChange_m, text, warning }`, where `type` is one of `'depart' | 'turn' | 'continue' | 'vertical-transition' | 'bridge' | 'elevated-path' | 'underpass' | 'false-2d-jump' | 'arrive'`
+- `segments`: array of merged route segments `{ index, category, layer, name, distance_m, walkingTime_s, eleStart_m, eleEnd_m, ascent_m, descent_m, isFalse2dLink, coordinates }`, where `category` is one of `'street' | 'stairs' | 'ramp' | 'elevator' | 'elevated-path' | 'bridge' | 'underpass'`
+- `cues`: array of `{ index, type, category, layer, distance_m, walkingTime_s, elevationChange_m, text, warning }`, where `type` is one of `'depart' | 'turn' | 'continue' | 'vertical-transition' | 'bridge' | 'elevated-path' | 'underpass' | 'false-2d-jump' | 'arrive'`
 - `warnings`: array of snapping and collapse notices (`string[]`)
+
+Optional fields on `/api/route` and `/api/compare`: `strictLayer` (`boolean`, returns `404` when requested elevation layer or vertical connector is unavailable within `150m`) and `destinationName` (`string`, included in arrival cues).
 
 ### 4. `POST /api/compare`
 
@@ -143,6 +146,7 @@ Response schema (`200 OK`):
   "elevationAware": { "mode": "elevation-aware", "summary": {}, "geometry": {}, "elevationProfile": [], "segments": [], "cues": [], "warnings": [] },
   "diff": {
     "distanceDelta_m": 0.0,
+    "walkingTimeDelta_s": 0,
     "ascentDelta_m": 0.0,
     "descentDelta_m": 0.0,
     "false2dJumpsAvoided": 0,
@@ -155,9 +159,27 @@ Response schema (`200 OK`):
 
 Error responses:
 - `400` (`ValidationError`): missing or invalid `lat`, `lng`, `layer`, or `mode` (`{ "error": "..." }`)
-- `404` (`RouteNotFoundError`): outside `1000m` snapping radius or disconnected graph (`{ "error": "..." }`)
+- `404` (`RouteNotFoundError`): outside `1000m` snapping radius, disconnected graph, or missing requested layer with `strictLayer: true` (`{ "error": "..." }`)
 - `422` (`UnprocessableRouteError`): identical coordinates with same or omitted layer, or malformed JSON (`{ "error": "..." }`)
 - `503`: database unavailable (`{ "error": "Database service unavailable" }`)
+
+### 5. `GET /api/pois` & `POST /api/pois/compare`
+
+Returns curated NYC POIs (`High Line Deck at W 19th St (L1)` origin vs. `10th Ave & W 19th St Corner (L0)`, `High Line W 18th St Deck (L1)`, and `High Line W 23rd St Lawn (L1)`) and compares 2D straight-line proximity against real 3D walking routes, distances, walking times, vertical transitions, and rank reversals.
+
+```bash
+curl -s -X POST http://localhost:4000/api/pois/compare -H "Content-Type: application/json" -d '{}'
+```
+
+## Automated tests
+
+Run the automated validation suite (covering pedestrian access exclusions, cross-layer vertical transitions, `strictLayer` rejections, POI rank divergence, walking cues, and all 6 NYC scenarios):
+
+```bash
+npm --prefix api test
+```
+
+See [ELEVATION_AND_ACCESS_UPDATES.md](ELEVATION_AND_ACCESS_UPDATES.md) for detailed test results, assumptions, and limitations.
 
 ## Validation scenarios and workbench walkthrough
 

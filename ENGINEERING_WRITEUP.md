@@ -63,7 +63,7 @@ The dual-graph PostGIS + Node.js setup handles each piece cleanly:
 
 ### 3.2 Missing OSM tags, snapping ambiguity, and elevation continuity
 
-`ingest.js` rescues un-layered High Line ways (`277885768`, `1021760834`) via `/high\s*line/i` matching, paired with an `isHighLineDeck` guard so `incline=up + layer=2` viaduct way `1239166217` stays `elevated-path` rather than turning into a ramp. Un-layered Brooklyn Bridge Promenade connectors (`40534362`, `439842773`) are recovered via `embankment=yes` and Pass 2a (`<= 60m` Promenade footways touching the `L1` deck).
+`ingest.js` rescues un-layered High Line ways (`277885768`, `1021760834`) via `/high\s*line/i` matching, paired with an `isHighLineDeck` guard so `incline=up + layer=2` viaduct way `1239166217` stays `elevated-path` instead of turning into a ramp. Un-layered Brooklyn Bridge Promenade connectors (`40534362`, `439842773`) are recovered via `embankment=yes` and Pass 2a (`<= 60m` Promenade footways touching the `L1` deck).
 
 When `origin.layer` or `destination.layer` is omitted (`Auto`), `snapPoint3d` in `router.js` prefers `L0` within `150m`, switching to `L >= 1` only if the coordinate lies `<= 15m` from an elevated node and `> 35m` from any street node. Explicit `L0`, `L1`, and `L-1` requests search within `150m`, fall back across layers within `1000m`, and append a notice to `warnings[]`. Fetching `LIMIT 5` candidates per endpoint routes around tiny disconnected OSM stubs.
 
@@ -110,6 +110,6 @@ Long unsplit High Line ways only exposed junction endpoints in `nodes`, so `stan
 
 ### 4.3 Remaining limitations and production scaling path
 
-Ground elevation (`groundEle`) and bridge decks rely on analytical formulas rather than survey-grade LiDAR. In addition, `edges_3d` assumes every mapped elevator is working and applies one pedestrian cost profile (`stairs` penalized at `1.6x`).
+Ground elevation (`groundEle`) and bridge decks rely on analytical formulas instead of survey-grade LiDAR. Also, `edges_3d` assumes every mapped elevator is working and applies one pedestrian cost profile (`stairs` penalized at `1.6x`).
 
 Scaling to city or global production requires three upgrades: partitioning OSM ingestion into PostGIS spatial tiles with contraction hierarchies (`CH` or `MML` in pgRouting/Valhalla) instead of loading full extracts in Node.js memory; adding accessibility profiles (`step-free` with `stairs` `cost = -1` backed by live GTFS-RT or NYC Parks elevator outage feeds); and calibrating `structuralElevation` against a 1m LiDAR DSM masked by OSM building and bridge footprints.
