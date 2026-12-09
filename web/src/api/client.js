@@ -47,7 +47,7 @@ export function getScenarios() {
   return requestJson('/api/scenarios', { method: 'GET' });
 }
 
-export function compareRoutes(origin, destination) {
+export function compareRoutes(origin, destination, destinationName = null) {
   const cleanPoint = (pt) => {
     const out = { lat: Number(pt.lat), lng: Number(pt.lng) };
     if (pt.layer !== null && pt.layer !== undefined) {
@@ -60,7 +60,15 @@ export function compareRoutes(origin, destination) {
     body: JSON.stringify({
       origin: cleanPoint(origin),
       destination: cleanPoint(destination),
+      ...(destinationName ? { destinationName } : {}),
     }),
+  });
+}
+
+export function comparePois(origin = null) {
+  return requestJson('/api/pois/compare', {
+    method: 'POST',
+    body: JSON.stringify(origin ? { origin } : {}),
   });
 }
 

@@ -15,6 +15,51 @@ const PEDESTRIAN_HIGHWAYS = new Set([
   'living_street',
 ]);
 
+const DENIED_FOOT_VALUES = new Set(['no', 'private', 'prohibited', 'use_sidepath']);
+const DENIED_ACCESS_VALUES = new Set([
+  'no',
+  'private',
+  'customers',
+  'permit',
+  'delivery',
+  'military',
+  'agricultural',
+]);
+const EXPLICIT_FOOT_ALLOWED = new Set(['yes', 'designated', 'permissive']);
+
+export function isWayPedestrianAccessible(tags = {}, highway = '') {
+  const hw = highway || tags.highway || '';
+  if (!hw) return false;
+
+  if (DENIED_FOOT_VALUES.has(tags.foot)) return false;
+
+  if (DENIED_ACCESS_VALUES.has(tags.access) && !EXPLICIT_FOOT_ALLOWED.has(tags.foot)) {
+    return false;
+  }
+
+  if (hw === 'cycleway') {
+    if (EXPLICIT_FOOT_ALLOWED.has(tags.foot)) return true;
+    if (tags.segregated === 'yes' && tags.foot !== 'no') return true;
+    return false;
+  }
+
+  return true;
+}
+
+export function isNodePedestrianBlocked(tags = {}) {
+  if (!tags || typeof tags !== 'object') return false;
+  if (tags.locked === 'yes' && !EXPLICIT_FOOT_ALLOWED.has(tags.foot)) return true;
+  if (DENIED_FOOT_VALUES.has(tags.foot)) return true;
+  if (
+    tags.barrier &&
+    DENIED_ACCESS_VALUES.has(tags.access) &&
+    !EXPLICIT_FOOT_ALLOWED.has(tags.foot)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 const VEHICULAR_HIGHWAYS = new Set([
   'trunk',
   'trunk_link',
@@ -354,12 +399,7 @@ export function buildGraphFromOsm(osmNodes, osmWays, options = {}) {
     const highway = tags.highway || '';
     if (!highway) continue;
 
-    const isRestricted = tags.foot === 'no' || tags.access === 'no';
-    const isPedestrianAllowed =
-      tags.foot === 'yes' ||
-      tags.foot === 'designated' ||
-      PEDESTRIAN_HIGHWAYS.has(highway);
-    if (isRestricted && !isPedestrianAllowed) continue;
+    if (!isWayPedestrianAccessible(tags, highway)) continue;
 
     const validNodes = way.nodes.filter((nid) => osmNodes.has(nid));
     if (validNodes.length < 2) continue;
@@ -546,13 +586,17 @@ export function buildGraphFromOsm(osmNodes, osmWays, options = {}) {
       const isEnd = i === w.nodes.length - 1;
       const isJunction = (nodeUseCount.get(nid) || 0) >= 2;
       const isElevator = osmNodes.get(nid)?.tags?.highway === 'elevator';
+      const isBlockedBarrier = isNodePedestrianBlocked(osmNodes.get(nid)?.tags);
       const isDynamicChunk = splitDynamicStreets && accLen >= 40.0;
 
-      if (splitEveryVertex || isEnd || isJunction || isElevator || isDynamicChunk) {
+      if (splitEveryVertex || isEnd || isJunction || isElevator || isBlockedBarrier || isDynamicChunk) {
         const sliceNodeIds = w.nodes.slice(segStart, i + 1);
         const srcOsmId = sliceNodeIds[0];
         const dstOsmId = sliceNodeIds[sliceNodeIds.length - 1];
-        if (sliceNodeIds.length >= 2 && srcOsmId !== dstOsmId) {
+        const endpointBlocked =
+          isNodePedestrianBlocked(osmNodes.get(srcOsmId)?.tags) ||
+          isNodePedestrianBlocked(osmNodes.get(dstOsmId)?.tags);
+        if (sliceNodeIds.length >= 2 && srcOsmId !== dstOsmId && !endpointBlocked) {
           const coords = sliceNodeIds.map((id) => {
             const n = osmNodes.get(id);
             return [n.lon, n.lat];
@@ -621,7 +665,7 @@ export function buildGraphFromOsm(osmNodes, osmWays, options = {}) {
     }
   }
 
-  // Filter elevator OSM IDs: exclude subway entrances, negative levels, private access, and elevators >35m from any elevated deck
+  // Filter elevator OSM IDs: exclude subway entrances, negative levels, private/restricted access, and elevators >35m from any elevated deck
   const elevatorOsmIds = new Set();
   const candidateElevators = new Set();
   for (const [osmId, node] of osmNodes.entries()) {
@@ -629,7 +673,8 @@ export function buildGraphFromOsm(osmNodes, osmWays, options = {}) {
     if (tags.highway !== 'elevator') continue;
     if (tags.railway === 'subway_entrance') continue;
     if (String(tags.level || '').includes('-')) continue;
-    if (tags.access === 'private') continue;
+    if (DENIED_ACCESS_VALUES.has(tags.access) && !EXPLICIT_FOOT_ALLOWED.has(tags.foot)) continue;
+    if (DENIED_FOOT_VALUES.has(tags.foot) || tags.locked === 'yes') continue;
     candidateElevators.add(osmId);
   }
   for (const edge of splitEdges) {
@@ -761,6 +806,14 @@ export function buildGraphFromOsm(osmNodes, osmWays, options = {}) {
   for (const edge of splitEdges) {
     const srcLayer = resolveEndpointLayer(edge.srcOsmId, edge);
     const dstLayer = resolveEndpointLayer(edge.dstOsmId, edge);
+
+    if (
+      edge.category === 'street' &&
+      srcLayer !== dstLayer &&
+      (bridgeDeckOsm.has(edge.srcOsmId) || bridgeDeckOsm.has(edge.dstOsmId))
+    ) {
+      edge.category = 'ramp';
+    }
 
     const isVcWay =
       edge.category === 'stairs' ||

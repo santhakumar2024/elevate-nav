@@ -11,6 +11,11 @@ import {
 import { postprocessRoute } from './postprocess.js';
 import { SCENARIOS } from './scenarios.js';
 import {
+  DEFAULT_POI_ORIGIN,
+  ELEVATION_POIS,
+  computePoiAccessibilityComparison,
+} from './pois.js';
+import {
   ensureCorridorLoaded,
   fetchOsrmFallbackRoutes,
   isInsideSeededNycBbox,
@@ -53,16 +58,22 @@ function validateRouteBody(body, requireMode) {
   const origin = validateCoordinatePoint(body.origin, 'origin');
   const destination = validateCoordinatePoint(body.destination, 'destination');
 
+  const strictLayer = Boolean(body.strictLayer);
+  const destinationName =
+    typeof body.destinationName === 'string' && body.destinationName.trim()
+      ? body.destinationName.trim()
+      : null;
+
   if (requireMode) {
     if (typeof body.mode !== 'string' || !VALID_MODES.has(body.mode)) {
       throw new ValidationError(
         "mode must be one of 'standard-2d' or 'elevation-aware'"
       );
     }
-    return { origin, destination, mode: body.mode };
+    return { origin, destination, mode: body.mode, strictLayer, destinationName };
   }
 
-  return { origin, destination };
+  return { origin, destination, strictLayer, destinationName };
 }
 
 function formatRouteResponse(routeResult, processed) {
@@ -84,6 +95,7 @@ function buildCompareDiff(standard2d, elevationAware) {
   const e3d = elevationAware.summary;
 
   const distanceDelta_m = round1((e3d.totalDistance_m ?? 0) - (s2d.totalDistance_m ?? 0));
+  const walkingTimeDelta_s = Math.round((e3d.walkingTime_s ?? 0) - (s2d.walkingTime_s ?? 0));
   const ascentDelta_m = round1((e3d.totalAscent_m ?? 0) - (s2d.totalAscent_m ?? 0));
   const descentDelta_m = round1((e3d.totalDescent_m ?? 0) - (s2d.totalDescent_m ?? 0));
   const false2dJumpsAvoided = Math.max(
@@ -121,6 +133,7 @@ function buildCompareDiff(standard2d, elevationAware) {
 
   return {
     distanceDelta_m,
+    walkingTimeDelta_s,
     ascentDelta_m,
     descentDelta_m,
     false2dJumpsAvoided,
@@ -199,6 +212,26 @@ app.get('/api/health', async (_req, res) => {
 
 app.get('/api/scenarios', (_req, res) => {
   return res.status(200).json({ scenarios: SCENARIOS });
+});
+
+app.get('/api/pois', (_req, res) => {
+  return res.status(200).json({
+    defaultOrigin: DEFAULT_POI_ORIGIN,
+    pois: ELEVATION_POIS,
+  });
+});
+
+app.post('/api/pois/compare', async (req, res, next) => {
+  try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const origin = body.origin
+      ? validateCoordinatePoint(body.origin, 'origin')
+      : DEFAULT_POI_ORIGIN;
+    const comparison = await computePoiAccessibilityComparison({ origin });
+    return res.status(200).json(comparison);
+  } catch (err) {
+    return next(err);
+  }
 });
 
 app.get('/api/locations', async (req, res, next) => {
@@ -431,11 +464,14 @@ app.get('/api/coverage', async (req, res, next) => {
 
 app.post('/api/route', async (req, res, next) => {
   try {
-    const { origin, destination, mode } = validateRouteBody(req.body, true);
+    const { origin, destination, mode, strictLayer, destinationName } = validateRouteBody(
+      req.body,
+      true
+    );
     let routeResult = null;
     try {
       await ensureCorridorLoaded(origin, destination);
-      routeResult = await computeRoute({ origin, destination, mode });
+      routeResult = await computeRoute({ origin, destination, mode, strictLayer });
       const outsideNyc = !(isInsideSeededNycBbox(origin) && isInsideSeededNycBbox(destination));
       const largeSnapGap =
         (routeResult?.snappedOrigin?.distance_m ?? 0) > 150 ||
@@ -447,7 +483,11 @@ app.post('/api/route', async (req, res, next) => {
         }
       }
     } catch (err) {
-      if (err instanceof OverpassUnavailableError || err instanceof RouteNotFoundError) {
+      if (
+        !strictLayer &&
+        !(isInsideSeededNycBbox(origin) && isInsideSeededNycBbox(destination)) &&
+        (err instanceof OverpassUnavailableError || err instanceof RouteNotFoundError)
+      ) {
         const fallback = await fetchOsrmFallbackRoutes(origin, destination);
         if (fallback) {
           routeResult = mode === 'standard-2d' ? fallback.raw2d : fallback.raw3d;
@@ -455,7 +495,7 @@ app.post('/api/route', async (req, res, next) => {
       }
       if (!routeResult) throw err;
     }
-    const processed = postprocessRoute(routeResult);
+    const processed = postprocessRoute(routeResult, { destinationName });
     return res.status(200).json(formatRouteResponse(routeResult, processed));
   } catch (err) {
     return next(err);
@@ -464,14 +504,17 @@ app.post('/api/route', async (req, res, next) => {
 
 app.post('/api/compare', async (req, res, next) => {
   try {
-    const { origin, destination } = validateRouteBody(req.body, false);
+    const { origin, destination, strictLayer, destinationName } = validateRouteBody(
+      req.body,
+      false
+    );
     let raw2d = null;
     let raw3d = null;
     try {
       await ensureCorridorLoaded(origin, destination);
       [raw2d, raw3d] = await Promise.all([
-        computeRoute({ origin, destination, mode: 'standard-2d' }),
-        computeRoute({ origin, destination, mode: 'elevation-aware' }),
+        computeRoute({ origin, destination, mode: 'standard-2d', strictLayer }),
+        computeRoute({ origin, destination, mode: 'elevation-aware', strictLayer }),
       ]);
       const outsideNyc = !(isInsideSeededNycBbox(origin) && isInsideSeededNycBbox(destination));
       const largeSnapGap =
@@ -485,7 +528,11 @@ app.post('/api/compare', async (req, res, next) => {
         }
       }
     } catch (err) {
-      if (err instanceof OverpassUnavailableError || err instanceof RouteNotFoundError) {
+      if (
+        !strictLayer &&
+        !(isInsideSeededNycBbox(origin) && isInsideSeededNycBbox(destination)) &&
+        (err instanceof OverpassUnavailableError || err instanceof RouteNotFoundError)
+      ) {
         const fallback = await fetchOsrmFallbackRoutes(origin, destination);
         if (fallback) {
           raw2d = fallback.raw2d;
@@ -494,8 +541,8 @@ app.post('/api/compare', async (req, res, next) => {
       }
       if (!raw2d || !raw3d) throw err;
     }
-    const standard2d = formatRouteResponse(raw2d, postprocessRoute(raw2d));
-    const elevationAware = formatRouteResponse(raw3d, postprocessRoute(raw3d));
+    const standard2d = formatRouteResponse(raw2d, postprocessRoute(raw2d, { destinationName }));
+    const elevationAware = formatRouteResponse(raw3d, postprocessRoute(raw3d, { destinationName }));
     const diff = buildCompareDiff(standard2d, elevationAware);
     return res.status(200).json({ standard2d, elevationAware, diff });
   } catch (err) {

@@ -117,6 +117,10 @@ export default function ControlRail({
   onValidationError,
   onDismissError,
   loadingRoute,
+  poiComparison,
+  loadingPois,
+  onRunPoiCompare,
+  onSelectPoi,
 }) {
   const waitingForDestination = Boolean(origin && !destination);
 
@@ -270,7 +274,74 @@ export default function ControlRail({
         </div>
       </section>
 
-      {/* 3. Layer Visibility & Legend */}
+      {/* 3. Elevation-Aware POIs */}
+      <section className="rail-section">
+        <div className="rail-section-header">
+          <span className="rail-section-title">Elevation-Aware POIs</span>
+          <button
+            type="button"
+            className="btn-secondary"
+            style={{ padding: '2px 7px', fontSize: '10px' }}
+            onClick={onRunPoiCompare}
+            disabled={loadingPois}
+            data-testid="run-poi-compare-btn"
+          >
+            {loadingPois ? 'Loading...' : 'Refresh'}
+          </button>
+        </div>
+
+        {poiComparison?.proximityVsAccessInsight && (
+          <div
+            style={{
+              fontSize: '11px',
+              lineHeight: 1.4,
+              color: '#5C5A54',
+              marginBottom: '8px',
+              padding: '6px 8px',
+              background: '#FFFFFF',
+              border: '1px solid #DCDAD2',
+              borderRadius: '2px',
+            }}
+          >
+            {poiComparison.proximityVsAccessInsight}
+          </div>
+        )}
+
+        <div className="scenario-list">
+          {!poiComparison?.comparisons?.length ? (
+            <div className="empty-state">
+              Compare 2D proximity vs. 3D pedestrian access from High Line W 18th St (L1).
+            </div>
+          ) : (
+            poiComparison.comparisons.map((poi) => {
+              const distM = poi.elevationAware?.walkingDistance_m;
+              const walkS = poi.elevationAware?.walkingTime_s;
+              return (
+                <button
+                  key={poi.id}
+                  type="button"
+                  className="scenario-card"
+                  onClick={() => onSelectPoi(poi)}
+                  data-testid={`poi-card-${poi.id}`}
+                >
+                  <div className="scenario-card-top">
+                    <span className="scenario-num mono">
+                      2D #{poi.proximityRank} -&gt; 3D #{poi.accessibilityRank}
+                    </span>
+                    <span className="scenario-tag">{poi.levelLabel}</span>
+                  </div>
+                  <div className="scenario-title">{poi.name}</div>
+                  <div className="scenario-desc mono" style={{ fontSize: '10.5px' }}>
+                    2D: {poi.straightLineDistance_m}m | Walk: {distM}m ({walkS}s)
+                  </div>
+                </button>
+              );
+            })
+          )}
+        </div>
+      </section>
+
+      {/* 4. Layer Visibility & Legend */}
       <section className="rail-section" style={{ borderBottom: 'none' }}>
         <div className="rail-section-header">
           <span className="rail-section-title">Layer Visibility &amp; Legend</span>

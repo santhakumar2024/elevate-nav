@@ -169,17 +169,41 @@ function mergeSegments(edges) {
   return segments;
 }
 
+export function estimateSegmentTimeSec(seg) {
+  const dist = Number(seg?.distance_m) || 0;
+  const ascent = Number(seg?.ascent_m) || 0;
+  const descent = Number(seg?.descent_m) || 0;
+  const horizontalSec = dist / 1.35;
+  let verticalPenalty = ascent * 10;
+  if (seg?.category === 'stairs') {
+    verticalPenalty += descent * 5;
+  } else if (seg?.category === 'elevator') {
+    verticalPenalty = 22;
+  }
+  return Math.max(0, Math.round(horizontalSec + verticalPenalty));
+}
+
 function finalizeSegment(group, index) {
+  const distance_m = round1(group.distance_m);
+  const ascent_m = round1(group.ascent_m);
+  const descent_m = round1(group.descent_m);
+  const walkingTime_s = estimateSegmentTimeSec({
+    category: group.category,
+    distance_m,
+    ascent_m,
+    descent_m,
+  });
   return {
     index,
     category: group.category,
     layer: group.layer,
     name: group.name,
-    distance_m: round1(group.distance_m),
+    distance_m,
+    walkingTime_s,
     eleStart_m: round1(group.eleStart_m),
     eleEnd_m: round1(group.eleEnd_m),
-    ascent_m: round1(group.ascent_m),
-    descent_m: round1(group.descent_m),
+    ascent_m,
+    descent_m,
     isFalse2dLink: group.isFalse2dLink,
     coordinates: group.coordinates,
   };
@@ -211,9 +235,16 @@ function buildSummary(edges, segments, elevationProfile) {
   const usesElevatedStructure = segments.some((seg) =>
     isElevatedCategory(seg.category, seg.layer)
   );
+  const walkingTime_s = segments.reduce(
+    (acc, seg) => acc + (Number(seg.walkingTime_s) || 0),
+    0
+  );
+  const walkingTime_min = round1(walkingTime_s / 60);
 
   return {
     totalDistance_m: round1(totalDistance),
+    walkingTime_s,
+    walkingTime_min,
     totalAscent_m: round1(totalAscent),
     totalDescent_m: round1(totalDescent),
     minElevation_m: round1(minElevation),
@@ -223,7 +254,13 @@ function buildSummary(edges, segments, elevationProfile) {
   };
 }
 
-function buildCues(segments, warnings = []) {
+function buildCues(segments, warnings = [], options = {}) {
+  const destinationName =
+    typeof options?.destinationName === 'string' && options.destinationName.trim().length > 0
+      ? options.destinationName.trim()
+      : null;
+  const arriveLabel = destinationName || 'destination';
+
   if (!segments || segments.length === 0) {
     const hasWarning = Array.isArray(warnings) && warnings.length > 0;
     return [
@@ -233,10 +270,11 @@ function buildCues(segments, warnings = []) {
         category: 'street',
         layer: 0,
         distance_m: 0,
+        walkingTime_s: 0,
         elevationChange_m: 0,
         text: hasWarning
-          ? `Arrive at destination (${warnings[0]})`
-          : 'Arrive at destination.',
+          ? `Arrive at ${arriveLabel} (${warnings[0]})`
+          : `Arrive at ${arriveLabel}.`,
         warning: hasWarning,
       },
     ];
@@ -262,6 +300,7 @@ function buildCues(segments, warnings = []) {
         category: seg.category,
         layer: seg.layer,
         distance_m: seg.distance_m,
+        walkingTime_s: seg.walkingTime_s,
         elevationChange_m: eleChange,
         text: `Warning: Impossible 2D jump (${seg.distance_m}m) — standard 2D routing assumes a direct street-level crossing between grade-separated paths.`,
         warning: true,
@@ -320,6 +359,7 @@ function buildCues(segments, warnings = []) {
         category: seg.category,
         layer: seg.layer,
         distance_m: seg.distance_m,
+        walkingTime_s: seg.walkingTime_s,
         elevationChange_m: eleChange,
         text,
         warning: false,
@@ -349,6 +389,7 @@ function buildCues(segments, warnings = []) {
         category: seg.category,
         layer: seg.layer,
         distance_m: seg.distance_m,
+        walkingTime_s: seg.walkingTime_s,
         elevationChange_m: eleChange,
         text,
         warning: false,
@@ -374,6 +415,7 @@ function buildCues(segments, warnings = []) {
         category: seg.category,
         layer: seg.layer,
         distance_m: seg.distance_m,
+        walkingTime_s: seg.walkingTime_s,
         elevationChange_m: eleChange,
         text,
         warning: false,
@@ -394,6 +436,7 @@ function buildCues(segments, warnings = []) {
         category: seg.category,
         layer: seg.layer,
         distance_m: seg.distance_m,
+        walkingTime_s: seg.walkingTime_s,
         elevationChange_m: eleChange,
         text: `Enter underpass${passName} (${seg.distance_m}m${deltaSuffix}).`,
         warning: false,
@@ -412,6 +455,7 @@ function buildCues(segments, warnings = []) {
         category: seg.category,
         layer: seg.layer,
         distance_m: seg.distance_m,
+        walkingTime_s: seg.walkingTime_s,
         elevationChange_m: eleChange,
         text: `Exit underpass and ${turn.toLowerCase()} onto ${streetName} (${seg.distance_m}m).`,
         warning: false,
@@ -425,6 +469,7 @@ function buildCues(segments, warnings = []) {
         category: seg.category,
         layer: seg.layer,
         distance_m: seg.distance_m,
+        walkingTime_s: seg.walkingTime_s,
         elevationChange_m: eleChange,
         text: `Head${dirPhrase} on ${streetName} (${seg.distance_m}m).`,
         warning: false,
@@ -437,6 +482,7 @@ function buildCues(segments, warnings = []) {
         category: seg.category,
         layer: seg.layer,
         distance_m: seg.distance_m,
+        walkingTime_s: seg.walkingTime_s,
         elevationChange_m: eleChange,
         text: `${turn} onto ${streetName} (${seg.distance_m}m).`,
         warning: false,
@@ -449,6 +495,7 @@ function buildCues(segments, warnings = []) {
         category: seg.category,
         layer: seg.layer,
         distance_m: seg.distance_m,
+        walkingTime_s: seg.walkingTime_s,
         elevationChange_m: eleChange,
         text: `${turn} onto ${streetName} (${seg.distance_m}m).`,
         warning: false,
@@ -464,8 +511,9 @@ function buildCues(segments, warnings = []) {
     category: lastSeg.category,
     layer: lastSeg.layer,
     distance_m: 0,
+    walkingTime_s: 0,
     elevationChange_m: 0,
-    text: 'Arrive at destination.',
+    text: `Arrive at ${arriveLabel}.`,
     warning: false,
   });
 
@@ -487,6 +535,7 @@ function buildFeatureCollection(segments) {
         layer: seg.layer,
         name: seg.name,
         distance_m: seg.distance_m,
+        walkingTime_s: seg.walkingTime_s,
         eleStart_m: seg.eleStart_m,
         eleEnd_m: seg.eleEnd_m,
         isFalse2dLink: seg.isFalse2dLink,
@@ -495,13 +544,13 @@ function buildFeatureCollection(segments) {
   };
 }
 
-export function postprocessRoute(routeResult) {
+export function postprocessRoute(routeResult, options = {}) {
   const edges = Array.isArray(routeResult?.edges) ? routeResult.edges : [];
   const warnings = Array.isArray(routeResult?.warnings) ? routeResult.warnings : [];
   const elevationProfile = buildElevationProfile(edges);
   const segments = mergeSegments(edges);
   const summary = buildSummary(edges, segments, elevationProfile);
-  const cues = buildCues(segments, warnings);
+  const cues = buildCues(segments, warnings, options);
   const geometry = buildFeatureCollection(segments);
 
   return {

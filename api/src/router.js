@@ -54,7 +54,7 @@ function validatePoint(point, label) {
   };
 }
 
-function validateInput({ origin, destination, mode }) {
+function validateInput({ origin, destination, mode, strictLayer = false }) {
   if (!VALID_MODES.has(mode)) {
     throw new ValidationError(
       `Invalid mode "${mode}". Must be "standard-2d" or "elevation-aware".`
@@ -64,6 +64,7 @@ function validateInput({ origin, destination, mode }) {
     origin: validatePoint(origin, 'origin'),
     destination: validatePoint(destination, 'destination'),
     mode,
+    strictLayer: Boolean(strictLayer),
   };
 }
 
@@ -163,7 +164,7 @@ async function queryCandidates3dAnyPreferStreet(point, radiusMeters) {
   return res.rows.map(mapCandidateRow);
 }
 
-async function snapPoint3d(point, roleLabel, warnings) {
+async function snapPoint3d(point, roleLabel, warnings, strictLayer = false) {
   if (point.layer !== null) {
     const exactLayerMatches = await queryCandidates3dByLayer(
       point,
@@ -172,6 +173,11 @@ async function snapPoint3d(point, roleLabel, warnings) {
     );
     if (exactLayerMatches.length > 0) {
       return { primary: exactLayerMatches, fallback: [] };
+    }
+    if (strictLayer) {
+      throw new RouteNotFoundError(
+        `No routable nodes on requested layer ${point.layer} found within ${LAYER_SEARCH_RADIUS_M}m of ${roleLabel} (${point.lat}, ${point.lng}).`
+      );
     }
     const fallbackMatches = await queryCandidates3dAnyPreferStreet(point, MAX_SEARCH_RADIUS_M);
     if (fallbackMatches.length === 0) {
@@ -225,7 +231,7 @@ async function snapPoint3d(point, roleLabel, warnings) {
   return { primary: anyWithin1000, fallback: [] };
 }
 
-async function snapPoint(point, mode, roleLabel, warnings) {
+async function snapPoint(point, mode, roleLabel, warnings, strictLayer = false) {
   if (mode === 'standard-2d') {
     const candidates = await queryCandidates2d(point);
     if (candidates.length === 0) {
@@ -235,7 +241,7 @@ async function snapPoint(point, mode, roleLabel, warnings) {
     }
     return { primary: candidates, fallback: [] };
   }
-  return snapPoint3d(point, roleLabel, warnings);
+  return snapPoint3d(point, roleLabel, warnings, strictLayer);
 }
 
 async function runDijkstra(sourceNodeId, targetNodeId, mode) {
@@ -293,8 +299,8 @@ function hasDistinctNonNullLayers(a, b) {
   return a.layer !== null && b.layer !== null && a.layer !== b.layer;
 }
 
-export async function computeRoute({ origin, destination, mode }) {
-  const validated = validateInput({ origin, destination, mode });
+export async function computeRoute({ origin, destination, mode, strictLayer = false }) {
+  const validated = validateInput({ origin, destination, mode, strictLayer });
   const warnings = [];
   const identicalCoords = sameCoordinates(validated.origin, validated.destination);
   const crossLayerSameCoords =
@@ -307,8 +313,8 @@ export async function computeRoute({ origin, destination, mode }) {
   }
 
   const [originSnap, destSnap] = await Promise.all([
-    snapPoint(validated.origin, validated.mode, 'origin', warnings),
-    snapPoint(validated.destination, validated.mode, 'destination', warnings),
+    snapPoint(validated.origin, validated.mode, 'origin', warnings, validated.strictLayer),
+    snapPoint(validated.destination, validated.mode, 'destination', warnings, validated.strictLayer),
   ]);
 
   const primaryOrigin = originSnap.primary[0];
@@ -366,8 +372,8 @@ export async function computeRoute({ origin, destination, mode }) {
     }
   }
 
-  // If primary layer candidates failed, try combining with fallback candidates
-  if (edges.length === 0 && (originSnap.fallback.length > 0 || destSnap.fallback.length > 0)) {
+  // If primary layer candidates failed, try combining with fallback candidates (unless strictLayer is requested)
+  if (!validated.strictLayer && edges.length === 0 && (originSnap.fallback.length > 0 || destSnap.fallback.length > 0)) {
     const allOrigins = [...originSnap.primary, ...originSnap.fallback];
     const allDests = [...destSnap.primary, ...destSnap.fallback];
     for (let i = 0; i < allOrigins.length && edges.length === 0; i++) {
@@ -409,8 +415,11 @@ export async function computeRoute({ origin, destination, mode }) {
         'Snapped origin and destination resolved to the same node with zero route edges.'
       );
     }
+    const layerNote = validated.strictLayer
+      ? ' No verified vertical transition (stairs, ramp, or elevator) connects the requested elevation layers.'
+      : '';
     throw new RouteNotFoundError(
-      `No connected ${validated.mode} pedestrian path found between (${validated.origin.lat}, ${validated.origin.lng}) and (${validated.destination.lat}, ${validated.destination.lng}).`
+      `No connected ${validated.mode} pedestrian path found between (${validated.origin.lat}, ${validated.origin.lng}) and (${validated.destination.lat}, ${validated.destination.lng}).${layerNote}`
     );
   }
 

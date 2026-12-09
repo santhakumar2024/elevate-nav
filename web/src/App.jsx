@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   checkCoverage,
+  comparePois,
   compareRoutes,
   getHealth,
   getScenarios,
@@ -79,24 +80,27 @@ export default function App() {
   const [hoverDistanceM, setHoverDistanceM] = useState(null);
   const [routeError, setRouteError] = useState(null);
   const [loadingRoute, setLoadingRoute] = useState(false);
+  const [poiComparison, setPoiComparison] = useState(null);
+  const [loadingPois, setLoadingPois] = useState(false);
 
   const initializedRef = useRef(false);
   const requestSeqRef = useRef(0);
   const requestMyLocationRef = useRef(null);
 
   const runCompare = useCallback(async (orig, dest, options = {}) => {
-    const {
-      scenarioId = null,
-      landmark = 'custom',
-      fitMap = true,
-    } = options;
+      const {
+        scenarioId = null,
+        landmark = 'custom',
+        fitMap = true,
+        destinationName = null,
+      } = options;
 
-    const seq = ++requestSeqRef.current;
-    setLoadingRoute(true);
-    setRouteError(null);
+      const seq = ++requestSeqRef.current;
+      setLoadingRoute(true);
+      setRouteError(null);
 
-    try {
-      const data = await compareRoutes(orig, dest);
+      try {
+        const data = await compareRoutes(orig, dest, destinationName);
       if (seq !== requestSeqRef.current) return;
 
       setComparison(data);
@@ -119,6 +123,49 @@ export default function App() {
       }
     }
   }, []);
+
+  const handleRunPoiCompare = useCallback(async () => {
+    setLoadingPois(true);
+    try {
+      const data = await comparePois();
+      setPoiComparison(data);
+    } catch {
+      // Ignore transient errors during initial poll
+    } finally {
+      setLoadingPois(false);
+    }
+  }, []);
+
+  const handleSelectPoi = useCallback(
+    (poi) => {
+      if (!poi || !poiComparison?.origin) return;
+      const orig = {
+        lat: poiComparison.origin.lat,
+        lng: poiComparison.origin.lng,
+        layer: poiComparison.origin.layer ?? 1,
+        label: poiComparison.origin.label || 'High Line W 18th St (L1)',
+      };
+      const dest = {
+        lat: poi.point.lat,
+        lng: poi.point.lng,
+        layer: poi.point.layer ?? null,
+        label: poi.name,
+      };
+      setPinMode(false);
+      setNextPinTarget('A');
+      setOrigin(orig);
+      setDestination(dest);
+      setPendingOriginLayer(null);
+      setPendingDestLayer(null);
+      runCompare(orig, dest, {
+        scenarioId: null,
+        landmark: 'highline',
+        fitMap: true,
+        destinationName: poi.name,
+      });
+    },
+    [poiComparison, runCompare]
+  );
 
   const handleSelectScenario = useCallback(
     (scenario) => {
@@ -170,6 +217,7 @@ export default function App() {
             if (cancelled) return;
             const list = Array.isArray(res?.scenarios) ? res.scenarios : [];
             setScenarios(list);
+            handleRunPoiCompare();
             requestMyLocationRef.current?.({
               autoMode: true,
               role: 'A',
@@ -741,6 +789,10 @@ export default function App() {
           onValidationError={setRouteError}
           onDismissError={() => setRouteError(null)}
           loadingRoute={loadingRoute}
+          poiComparison={poiComparison}
+          loadingPois={loadingPois}
+          onRunPoiCompare={handleRunPoiCompare}
+          onSelectPoi={handleSelectPoi}
         />
 
         <main className="center-stage">

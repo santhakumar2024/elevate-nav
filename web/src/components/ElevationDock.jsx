@@ -104,6 +104,27 @@ export default function ElevationDock({
             </div>
 
             <div className="kpi-item">
+              <span className="kpi-label">Walk Time</span>
+              <span className="kpi-value">
+                <span className="kpi-3d">
+                  {s3d?.walkingTime_s != null
+                    ? s3d.walkingTime_s < 60
+                      ? `${s3d.walkingTime_s}s`
+                      : `${s3d.walkingTime_min?.toFixed(1)}m`
+                    : '--'}
+                </span>
+                <span className="kpi-sep"> / </span>
+                <span className="kpi-2d">
+                  {s2d?.walkingTime_s != null
+                    ? s2d.walkingTime_s < 60
+                      ? `${s2d.walkingTime_s}s`
+                      : `${s2d.walkingTime_min?.toFixed(1)}m`
+                    : '--'}
+                </span>
+              </span>
+            </div>
+
+            <div className="kpi-item">
               <span className="kpi-label">Ascent</span>
               <span className="kpi-value">
                 <span className="kpi-3d">+{s3d?.totalAscent_m?.toFixed(1)}m</span>
