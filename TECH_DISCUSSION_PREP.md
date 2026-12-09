@@ -14,26 +14,19 @@ Optional: if you also want `PROJECT_WALKTHROUGH.md` on GitHub, include it in `gi
 
 ---
 
-## 2. Email reply draft (send after `git push origin main`)
+## 2. What changed and how tests look (shareable notes)
 
-Subject: Re: Updated demo video and repository - jaunt-elevation-router
+I pushed the code from the demo video to `https://github.com/santhakumar2024/elevate-nav` (`main` branch).
 
-Hi [Team/Reviewer Name],
+When I checked the OpenStreetMap extracts line by line, `footway` and `pedestrian` tags in `api/src/ingest.js` were quietly overriding `foot=no` and `access=no`. Locked gates, private stairs, bike-only sections of the Hudson River Greenway, and private elevator `11136536202` were sitting right inside the walking graph. Tightening those rules cut `108` ways and `7` nodes out of the High Line extract, plus `312` ways and `12` nodes around the Brooklyn Bridge. Streets like Park Row (`access=no` paired with `foot=yes`) still stay open because pedestrians are allowed there. Once Postgres rebuilt from scratch, the graph shrank from `12,628` nodes and `17,896` 3D edges down to `10,610` nodes, `14,498` 3D edges, and `953` false-2D links.
 
-I've pushed the latest updates from the demo video to GitHub (`https://github.com/santhakumar2024/elevate-nav`, `main` branch).
+Writing tests caught a subtle layer bug on the Brooklyn Bridge too. Three approach footways (`32922945`, `46177118`, `111768307`) climbed from street level (`L0`) up onto the Promenade deck (`L1`) while tagged as flat streets because OSM left off `ramp=yes`. Reclassifying bridge approaches touching the deck as ramps brought flat cross-layer street links down to zero. And when an elevated layer isn't nearby at all, `strictLayer: true` returns a `404` instead of guessing, while Scenario 6 still falls back to street level with a warning notice by default.
 
-Most of the work went into tightening what actually counts as walkable in OpenStreetMap. Before this pass, `footway` and `pedestrian` tags in `api/src/ingest.js` were overriding explicit `foot=no` and `access=no` denials. Private walkways, locked barrier nodes, bike-only cycleways along the Hudson River Greenway, and private elevator `11136536202` were all getting pulled into the graph. I added explicit access checks so those get filtered out cleanly (`108` ways and `7` nodes dropped in the High Line extract; `312` ways and `12` nodes around the Brooklyn Bridge). But streets closed to cars that still allow walking, like Park Row (`access=no` with `foot=yes`), stay open. After rebuilding Postgres, the graph size dropped from `12,628` nodes and `17,896` 3D edges down to `10,610` nodes and `14,498` 3D edges (with `953` false-2D links).
+For elevation-aware POIs (`api/src/pois.js`), I tested three spots starting mid-block on the High Line at West 19th St (`L1`), where there's no stair exit next to you. A 2D distance sort puts `10th Ave & W 19th St Corner` first at `35.5m` straight-line, and Standard 2D tries to walk straight off the viaduct in `47.7m` (`35s`). Actually walking down there on foot means going north to the West 20th St stairs (`-8.2m`) and doubling back on 10th Ave for `202.4m` (`3.2 min`). `High Line W 18th St Deck` sits `81.8m` away on a flat map, yet takes `78.9m` (`58s`) with zero stairs. Walking-time estimates (`1.35 m/s` base speed plus climb/descent effort and `22s` elevator waits), the `Walk Time` readout in the bottom dock, and POI destination names in arrival cues are all wired up.
 
-Writing an automated invariant check for layer crossings paid off right away. It caught three Brooklyn Bridge Promenade approach footways (`32922945`, `46177118`, `111768307`) crossing between street level (`L0`) and the bridge deck (`L1`) while tagged as flat streets because OSM left off `ramp=yes`. Those now classify as ramps, bringing flat cross-layer street edges down to zero. For missing connections, Scenario 6 still falls back with a warning banner by default so the UI doesn't silently fail, and clients can pass `strictLayer: true` to `/api/route` or `/api/compare` if they want a strict HTTP `404` when no stairs or elevators connect the requested layers.
+`npm --prefix api test` runs `6` tests in `api/test/validation.test.js` over the real bundled OSM files, and all `6` pass (`0` failed, `0` skipped). Assumptions and limitations are in `ELEVATION_AND_ACCESS_UPDATES.md`.
 
-On the POI side (`api/src/pois.js` and the left sidebar in the UI), I set up a three-way check starting mid-block on the High Line at West 19th St (`L1`), where there's no stair exit right beside you. A flat 2D lookup picks `10th Ave & W 19th St Corner` down at street level as #1 because it sits `35.5m` away horizontally, and Standard 2D tries to send you straight off the viaduct in `47.7m` (`35s`). On foot in 3D, you actually have to walk north to the West 20th St stairs (`-8.2m`) and loop back along 10th Ave (`202.4m`, taking `3.2 min`). By contrast, `High Line W 18th St Deck` is `81.8m` away in straight-line distance, yet takes `78.9m` (`58s`) along the same deck with zero stairs, making it over three times faster to reach. I also added segment walking-time estimates (`1.35 m/s` base speed plus climb/descent effort and `22s` elevator waits), the `Walk Time` readout in the bottom dock, and POI names in arrival cues.
-
-Running `npm --prefix api test` (`api/test/validation.test.js`) runs 6 automated tests directly against our ingestion, routing, POI, and cue code over the bundled OSM extracts. All 6 pass with zero failures. Full notes on the assumptions and limitations are in `ELEVATION_AND_ACCESS_UPDATES.md` at the repo root.
-
-For tomorrow's 1-hour technical discussion on December 10, I'm free during **[pick: 12 PM - 2 PM IST / 3 PM - 5 PM IST]**. Let me know which window works best for you.
-
-Best,
-Santhakumar
+Available tomorrow, December 10, during **[pick: 12 PM - 2 PM IST / 3 PM - 5 PM IST]** for the 1-hour technical discussion.
 
 ---
 
